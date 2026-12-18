@@ -19,6 +19,7 @@ SILENT_FIRST = os.getenv('SILENT_FIRST') == '1'  # 1 = 盤中重新啟動：第�
 # Telegram 一則訊息最多只認 100 個格式標記（粗體、等寬數字、連結各算一個），超過的會被丟掉，
 # 最後幾檔的「點我看技術線圖」就變成不能點。一檔用 12 個，一則放 6 檔（73 個）才安全。
 PER_MESSAGE = 6
+MIN_PRICE = 40.0                         # 股價低於這個就不看（12/18 使用者指定 40 元以下不看）
 FIRST_WAVE_ONLY = True                   # True = 每檔一天只通知「首波」一次（12/10 選A）
 SCAN_EVERY = 60                          # 幾秒掃一次
 LOOP_START = dtime(9, 0, 30)
@@ -353,6 +354,7 @@ def scan(now, intraday, metas, daily, sent_waves_record):
         today_df['Turnover'] = (today_df['Close'] * cum_vol_lots * 1000) / 100000000
 
         current_price = float(today_df['Close'].iloc[-1])
+        if current_price < MIN_PRICE: continue  # 40 元以下不看
         target_v, target_pullback, target_rebound = get_dynamic_targets(current_price)
 
         # ==========================================
