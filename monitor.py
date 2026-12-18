@@ -15,6 +15,10 @@ RECORD_FILE = "daily_alerts_record.json"  # 紀錄每檔股票「今天已經發
 LOOP = os.getenv('LOOP') == '1'          # 1 = 一直跑到收盤，每分鐘掃一次（同一支程式，紀錄留在記憶體裡）
 DRY_RUN = os.getenv('DRY_RUN') == '1'    # 1 = 只印出來，不發 Telegram（測試用）
 TEST_MSG = os.getenv('TEST_MSG') == '1'  # 1 = 只發一則測試訊息，確認 Telegram 設定正常
+SILENT_FIRST = os.getenv('SILENT_FIRST') == '1'  # 1 = 盤中重新啟動：第一輪只補紀錄、不發（避免把今天發過的再發一次）
+# Telegram 一則訊息最多只認 100 個格式標記（粗體、等寬數字、連結各算一個），超過的會被丟掉，
+# 最後幾檔的「點我看技術線圖」就變成不能點。一檔用 12 個，一則放 6 檔（73 個）才安全。
+PER_MESSAGE = 6
 FIRST_WAVE_ONLY = True                   # True = 每檔一天只通知「首波」一次（12/10 選A）
 SCAN_EVERY = 60                          # 幾秒掃一次
 LOOP_START = dtime(9, 0, 30)
@@ -455,9 +459,9 @@ def scan(now, intraday, metas, daily, sent_waves_record):
     return alerts
 
 def send_alerts(alerts, now):
-    # 一則最多 10 檔（Telegram 一則訊息有字數上限），超過就分好幾則發，不再丟掉
-    for i in range(0, len(alerts), 10):
-        part = alerts[i:i + 10]
+    # 一則最多 PER_MESSAGE 檔（Telegram 格式標記上限 100 個），超過就分好幾則發
+    for i in range(0, len(alerts), PER_MESSAGE):
+        part = alerts[i:i + PER_MESSAGE]
         send_telegram(f"📡 <b>Claude 盤中哨兵</b> {now:%H:%M}\n━━━━━━━━━━━━━━\n"
                       + "\n\n━━━━━━━━━━━━━━\n".join(part))
 
@@ -474,7 +478,7 @@ def load_market():
     print(f"📥 日K {len(daily)} 檔")
     return symbols, daily
 
-def scan_once(symbols, daily, records, now=None, info=None):
+def scan_once(symbols, daily, records, now=None, info=None, silent=False):
     t0 = time.time()
     intraday, metas = fetch_charts(list(symbols.values()))
     now = now or datetime.now(TAIPEI)
@@ -482,7 +486,9 @@ def scan_once(symbols, daily, records, now=None, info=None):
         info['today'] = sum(1 for d in intraday.values() if len(d) and d.index[-1].date() == now.date())
     alerts = scan(now, intraday, metas, daily, records)
     save_wave_records(records)
-    if alerts:
+    if alerts and silent:
+        print(f"🤫 重新啟動的第一輪：{len(alerts)} 檔只補紀錄、不發")
+    elif alerts:
         send_alerts(alerts, now)
     print(f"{now:%H:%M:%S} 掃描 {len(intraday)} 檔，{time.time() - t0:.0f} 秒，新訊號 {len(alerts)}")
     return len(intraday)
@@ -498,6 +504,7 @@ def run_loop():
     records = load_wave_records()
     bad, warned = 0, False
     traded = False
+    silent = SILENT_FIRST
     while True:
         now = datetime.now(TAIPEI)
         if now.time() >= LOOP_END:
@@ -509,10 +516,12 @@ def run_loop():
         t0 = time.time()
         info = {}
         try:
-            got = scan_once(symbols, daily, records, info=info)
+            got = scan_once(symbols, daily, records, info=info, silent=silent)
         except Exception as exc:
             print(f"⚠️ 這輪掃描出錯 {type(exc).__name__}")
             got = 0
+        if got:
+            silent = False
         if info.get('today'):
             traded = True
         elif not traded and now.time() >= dtime(9, 30) and got >= len(symbols) * 0.5:

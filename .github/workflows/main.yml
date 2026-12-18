@@ -19,6 +19,10 @@ on:
         description: '只發測試訊息'
         type: boolean
         default: false
+      silent:
+        description: '盤中重新啟動（第一輪只補紀錄、不重發今天發過的）'
+        type: boolean
+        default: false
 
 concurrency:
   group: claude-sentinel
@@ -61,4 +65,5 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LOOP: '1'
           TEST_MSG: ${{ inputs.test && '1' || '0' }}
+          SILENT_FIRST: ${{ inputs.silent && '1' || '0' }}
         run: python -u monitor.py
