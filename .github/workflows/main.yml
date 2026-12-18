@@ -1,16 +1,27 @@
-
-name: 盤中大戶即時監控
+name: Claude 盤中哨兵
 
 on:
+  # 12/18 從 realtime 搬過來（原本的 GPT 版當沖已拿掉）。目前排程是關的，要開跟 Claude 說
+  # 要準時可以加 cron-job.org 每個交易日 08:40 叫一次（跟持股守門員一樣，GitHub 自己的排程早上常常漏掉）
+  # 下面是備援：時間是 UTC，台灣要 +8。已經在跑的話新的會排隊，收盤後開跑、發現收盤就馬上結束
   schedule:
-    # UTC 00:30 = 台灣 08:30
-    - cron: '30 0 * * 1-5'
-    # 備援排程
-    - cron: '50 0 * * 1-5'
+    - cron: '33 0 * * 1-5'    # 台灣 08:33
+    - cron: '48 0 * * 1-5'    # 08:48
+    - cron: '3 1 * * 1-5'     # 09:03
+    - cron: '19 1 * * 1-5'    # 09:19
+    - cron: '41 1 * * 1-5'    # 09:41
+    - cron: '9 2 * * 1-5'     # 10:09
+
+  # 保留手動執行的按鈕，方便你隨時測試（勾「只發測試訊息」就只會發一則訊息確認設定）
   workflow_dispatch:
+    inputs:
+      test:
+        description: '只發測試訊息'
+        type: boolean
+        default: false
 
 concurrency:
-  group: intraday-monitor
+  group: claude-sentinel
   cancel-in-progress: false
 
 jobs:
@@ -22,38 +33,32 @@ jobs:
       - name: 取得程式碼
         uses: actions/checkout@v4
 
+      - name: 私人 repo 就不跑（每月只有 2000 分鐘，一天要 280 分鐘會不夠，還會拖垮其他機器人）
+        id: vis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api repos/${{ github.repository }} -q .private)" = "false" ]; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "🛑 這個 repo 是私人的，為了不燒光 Actions 分鐘數，先不跑。改成公開就會自動開始。"
+          fi
+
       - name: 設定 Python 環境
+        if: steps.vis.outputs.ok == '1'
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
-          cache: pip
+          python-version: '3.12'
 
       - name: 安裝所需套件
+        if: steps.vis.outputs.ok == '1'
         run: pip install -r requirements.txt
 
-      - name: 讓 Telegram 股票名稱直連籌碼K線
-        shell: bash
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-
-          p = Path('bot.py')
-          code = p.read_text(encoding='utf-8')
-          old = 'f"<b>{code} {name}</b> {signal_type}\\n"'
-          new = (
-              'f\'<a href="https://www.cmoney.tw/finance/{code}/stockmainkline">'
-              '<b>{code} {name}</b></a> {signal_type}\\n\''
-          )
-          count = code.count(old)
-          if count != 2:
-              raise SystemExit(f'預期找到 2 處 Telegram 股票名稱，實際找到 {count} 處，停止修改以避免誤改')
-          p.write_text(code.replace(old, new), encoding='utf-8')
-          print('✅ Telegram 股票名稱已加上籌碼K線個股連結（2 處）')
-          PY
-
-      - name: 執行盤中循環掃描
+      - name: 執行盤中掃描（即時報價，每分鐘一次，到收盤）
+        if: steps.vis.outputs.ok == '1'
         env:
-          PYTHONUNBUFFERED: '1'
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}   # 這個 repo 原本就存好的機器人金鑰
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python run_loop.py
+          LOOP: '1'
+          TEST_MSG: ${{ inputs.test && '1' || '0' }}
+        run: python -u monitor.py
